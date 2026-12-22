@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -12,6 +13,16 @@ const AUTO_FRESH_COOLDOWN_TURNS = 4;
 /**
  * Decide whether the next web turn should start a fresh chat seeded from the mission state.
  * Pure so it can be unit-tested; the controller supplies the live numbers.
+ *
+ * @param {{
+ *   enabled?: boolean,
+ *   threadBytes?: number,
+ *   turnsSinceFresh?: number,
+ *   hasAttachments?: boolean,
+ *   thresholdBytes?: number,
+ *   cooldownTurns?: number
+ * }} [opts]
+ * @returns {boolean}
  */
 function shouldAutoFreshChat({
   enabled = true,
@@ -33,6 +44,10 @@ const TEXT_EXTENSIONS = new Set([
   '.hpp', '.cs', '.php', '.sql', '.sh', '.ps1', '.bat', '.vue', '.svelte', '.env'
 ]);
 
+/**
+ * @param {string} relPath
+ * @returns {boolean}
+ */
 function isLikelyTextFile(relPath) {
   const base = path.basename(relPath).toLowerCase();
   if (base === 'dockerfile' || base === 'makefile' || base === 'readme') return true;
@@ -40,13 +55,30 @@ function isLikelyTextFile(relPath) {
   return TEXT_EXTENSIONS.has(ext);
 }
 
+/** @typedef {{ path: string, bytes: number, truncated: boolean }} PrepackedFile */
+
 /**
- * Locally pre-pack files explicitly referenced in the user's prompt — or all small entry files
- * in a tiny project — into Turn 1 so the AI skips 2-3 exploratory tool rounds at zero extra cost.
+ * `retrieved` lists the code chunks keyword retrieval added; it is absent when retrieval added nothing.
+ *
+ * @typedef {{
+ *   attachedFiles: PrepackedFile[],
+ *   promptSection: string,
+ *   totalBytes: number,
+ *   retrieved?: Array<{ path: string, lines: string, bytes: number, score: number }>
+ * }} PrepackedContext
  */
+
+/** @typedef {{ maxTotalBytes?: number, maxFileBytes?: number, maxFiles?: number }} PrepackLimits */
+
 /**
  * Named-file pre-packing plus budgeted keyword retrieval (BM25) for whatever else the prompt mentions.
  * Retrieval fills only the leftover byte budget and adds nothing when no chunk scores well.
+ *
+ * @param {string | null | undefined} workspaceRoot
+ * @param {string} [userPrompt]
+ * @param {string[]} [fileList] project-relative paths
+ * @param {PrepackLimits & { retrieval?: boolean, retrievalHint?: string }} [opts]
+ * @returns {PrepackedContext}
  */
 function prepackWorkspaceContextForPrompt(workspaceRoot, userPrompt = '', fileList = [], opts = {}) {
   const base = prepackNamedFilesOnly(workspaceRoot, userPrompt, fileList, opts);
@@ -75,6 +107,16 @@ function prepackWorkspaceContextForPrompt(workspaceRoot, userPrompt = '', fileLi
   }
 }
 
+/**
+ * Locally pre-pack files explicitly referenced in the user's prompt — or all small entry files
+ * in a tiny project — into Turn 1 so the AI skips 2-3 exploratory tool rounds at zero extra cost.
+ *
+ * @param {string | null | undefined} workspaceRoot
+ * @param {string} [userPrompt]
+ * @param {string[]} [fileList] project-relative paths
+ * @param {PrepackLimits} [limits]
+ * @returns {PrepackedContext}
+ */
 function prepackNamedFilesOnly(
   workspaceRoot,
   userPrompt = '',
@@ -183,6 +225,11 @@ function prepackNamedFilesOnly(
 
 /**
  * Compact a tool result JSON string for web chats so tool replies don't bloat thread history.
+ *
+ * @param {string} toolName
+ * @param {string} rawResultJson
+ * @param {{ tokenSaver?: boolean }} [opts]
+ * @returns {string}
  */
 function compactToolResultForWeb(toolName, rawResultJson, { tokenSaver = true } = {}) {
   const raw = String(rawResultJson || '');
@@ -243,8 +290,25 @@ function compactToolResultForWeb(toolName, rawResultJson, { tokenSaver = true } 
 }
 
 /**
+ * A tool call in either the OpenAI shape (`function.name`) or the flat shape (`name`).
+ *
+ * @typedef {{
+ *   function?: { name?: string, arguments?: string | Record<string, any> },
+ *   name?: string,
+ *   arguments?: string | Record<string, any>
+ * }} ToolCall
+ */
+
+/** @typedef {{ resultJson?: string | Record<string, any>, content?: string | Record<string, any> }} ToolResult */
+
+/**
  * Determine whether a tool turn cleanly finished with a final `propose_plan` apply,
  * allowing us to skip sending a redundant "[Local Tool Result]" message back to the AI!
+ *
+ * @param {ToolCall[]} [toolCalls]
+ * @param {ToolResult[]} [toolResults]
+ * @param {{ tokenSaver?: boolean }} [opts]
+ * @returns {boolean}
  */
 function shouldStopAfterCleanPlan(toolCalls = [], toolResults = [], { tokenSaver = true } = {}) {
   if (!tokenSaver) return false;
@@ -290,6 +354,9 @@ function shouldStopAfterCleanPlan(toolCalls = [], toolResults = [], { tokenSaver
 /**
  * Detect false refusals where Claude/ChatGPT/Gemini mistakenly thinks the user pasted
  * `[Knitz]` into a regular standalone web chat instead of recognizing the live desktop bridge.
+ *
+ * @param {string} [text]
+ * @returns {boolean}
  */
 function isBridgeRefusalReply(text = '') {
   const s = String(text || '');

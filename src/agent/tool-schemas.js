@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { formatRosterForPrompt } = require('./multi-ai-router');
@@ -23,6 +24,29 @@ const TOOLS = {
   MCP_CALL_TOOL: 'mcp_call_tool'
 };
 
+/**
+ * The JSON Schema subset used to describe tool parameters.
+ *
+ * @typedef {{
+ *   type: 'string' | 'integer' | 'boolean' | 'array' | 'object',
+ *   description?: string,
+ *   enum?: string[],
+ *   items?: ParameterSchema,
+ *   properties?: Record<string, ParameterSchema>,
+ *   required?: string[]
+ * }} ParameterSchema
+ */
+
+/** @typedef {ParameterSchema & { type: 'object', properties: Record<string, ParameterSchema>, required: string[] }} ToolParameters */
+
+/** @typedef {{ type: 'function', function: { name: string, description: string, parameters: ToolParameters } }} ToolDefinition */
+
+/**
+ * @param {string} name
+ * @param {string} description
+ * @param {ToolParameters} parameters
+ * @returns {ToolDefinition}
+ */
 function defineTool(name, description, parameters) {
   return {
     type: 'function',
@@ -34,6 +58,7 @@ function defineTool(name, description, parameters) {
   };
 }
 
+/** @type {ToolDefinition[]} */
 const TOOL_DEFINITIONS = [
   defineTool(
     TOOLS.SUMMARIZE_FOLDER,
@@ -273,6 +298,25 @@ const TOOL_DEFINITIONS = [
   )
 ];
 
+/**
+ * Build the first-turn prompt that teaches a web AI the local tool protocol and lists the tools.
+ *
+ * @param {{
+ *   workspaceSummary?: {
+ *     path?: string,
+ *     stacks?: string[],
+ *     total_files?: number,
+ *     total_dirs?: number,
+ *     total_size?: string
+ *   } | null,
+ *   roster?: Parameters<typeof formatRosterForPrompt>[0] | null,
+ *   fileList?: string[],
+ *   prepackedContext?: string,
+ *   tokenSaver?: boolean,
+ *   writingStyle?: Parameters<typeof buildWritingStyleDirective>[0]
+ * }} [opts]
+ * @returns {string}
+ */
 function buildWebToolProtocolPrompt({
   workspaceSummary = null,
   roster = null,

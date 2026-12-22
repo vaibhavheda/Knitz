@@ -34,6 +34,8 @@
     "src/agent/command-safety.js",
     "src/agent/workspace-tools.js",
     "src/agent/multi-ai-router.js",
+    "src/agent/token-saver.js",
+    "src/agent/tool-schemas.js",
     "src/safe-json.js",
     "src/connectivity-helper.js",
     "src/ui/activity-groups.js",
